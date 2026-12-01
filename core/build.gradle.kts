@@ -13,6 +13,11 @@ setupCore()
 val allAbis = mapOf("arm" to "armeabi-v7a", "arm64" to "arm64-v8a", "x86" to "x86", "x86_64" to "x86_64")
 val targetAbi = findProperty("TARGET_ABI")?.toString()
 
+// The native libraries embed source paths (panic messages, __FILE__). Replace the builder's folders with neutral names, so no
+// user name or folder layout ships in the apps. The home folder comes first: the later, more specific mapping wins.
+val neutralPaths = listOf(System.getProperty("user.home") to "/home", rootDir.absolutePath to "/ss")
+val clangPathMaps = neutralPaths.joinToString(" ") { (from, to) -> "-ffile-prefix-map=$from=$to" }
+
 android {
     namespace = "com.github.shadowsocks.core"
 
@@ -23,6 +28,7 @@ android {
             val abis = if (targetAbi != null) listOf(allAbis.getValue(targetAbi)) else allAbis.values.toList()
             abiFilters(*abis.toTypedArray())
             arguments("-j${Runtime.getRuntime().availableProcessors()}")
+            cFlags(*clangPathMaps.split(" ").toTypedArray())
         }
 
         ksp {
@@ -70,6 +76,8 @@ cargo {
                     throw GradleException("No any python version detected. You should install the python first to compile project.")
                 }
             }
+            spec.environment("RUSTFLAGS", neutralPaths.joinToString(" ") { (from, to) -> "--remap-path-prefix=$from=$to" })
+            spec.environment("CFLAGS", clangPathMaps)   // C code compiled by Rust packages
             // https://developer.android.com/guide/practices/page-sizes#other-build-systems
             spec.environment("RUST_ANDROID_GRADLE_CC_LINK_ARG", "-Wl,-z,max-page-size=16384,-soname,lib$libname.so")
             spec.environment("RUST_ANDROID_GRADLE_LINKER_WRAPPER_PY", "$projectDir/$module/../linker-wrapper.py")
