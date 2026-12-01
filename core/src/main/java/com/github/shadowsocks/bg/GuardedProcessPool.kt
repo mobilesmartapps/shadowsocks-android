@@ -27,6 +27,7 @@ import android.system.Os
 import android.system.OsConstants
 import androidx.annotation.MainThread
 import com.github.shadowsocks.Core
+import com.github.shadowsocks.core.BuildConfig
 import com.github.shadowsocks.utils.Commandline
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -51,7 +52,11 @@ class GuardedProcessPool(private val onFatal: suspend (IOException) -> Unit) : C
         } catch (_: IOException) { }    // ignore
 
         fun start() {
-            process = ProcessBuilder(cmd).directory(Core.deviceStorage.noBackupFilesDir).start()
+            process = ProcessBuilder(cmd).directory(Core.deviceStorage.noBackupFilesDir).apply {
+                // Release: the Rust proxy writes warnings and errors only. Stopping it closes its output, and its "received
+                // SIGTERM" info line then fails to print, which aborts it (SIGABRT, "Broken pipe").
+                if (!BuildConfig.DEBUG) environment()["RUST_LOG"] = "warn"
+            }.start()
         }
 
         suspend fun looper(onRestartCallback: (suspend () -> Unit)?) {
