@@ -65,11 +65,17 @@ class GuardedProcessPool(private val onFatal: suspend (IOException) -> Unit) : C
             val exitChannel = Channel<Int>()
             try {
                 while (true) {
-                    thread(name = "stderr-$cmdName") {
-                        streamLogger(process.errorStream) { Timber.tag(cmdName).e(it) }
+                    // The last lines this run printed, for the error if it stops at once.
+                    val printed = ArrayDeque<String>()
+                    fun keep(line: String) = synchronized(printed) {
+                        printed.addLast(line)
+                        if (printed.size > 20) printed.removeFirst()
+                    }
+                    val errors = thread(name = "stderr-$cmdName") {
+                        streamLogger(process.errorStream) { keep(it); Timber.tag(cmdName).e(it) }
                     }
                     thread(name = "stdout-$cmdName") {
-                        streamLogger(process.inputStream) { Timber.tag(cmdName).v(it) }
+                        streamLogger(process.inputStream) { keep(it); Timber.tag(cmdName).v(it) }
                         // this thread also acts as a daemon thread for waitFor
                         runBlocking { exitChannel.send(process.waitFor()) }
                     }
@@ -77,8 +83,12 @@ class GuardedProcessPool(private val onFatal: suspend (IOException) -> Unit) : C
                     val exitCode = exitChannel.receive()
                     running = false
                     when {
-                        SystemClock.elapsedRealtime() - startTime < 1000 -> throw IOException(
-                                "$cmdName exits too fast (exit code: $exitCode)")
+                        SystemClock.elapsedRealtime() - startTime < 1000 -> {
+                            withContext(Dispatchers.IO) { errors.join(200) }    // let its last lines arrive
+                            val detail = ProxyExitDetail.from(synchronized(printed) { printed.toList() })
+                            throw IOException("$cmdName exits too fast (exit code: $exitCode)" +
+                                    detail?.let { ": $it" }.orEmpty())
+                        }
                         exitCode == 128 + OsConstants.SIGKILL -> Timber.w("$cmdName was killed")
                         else -> Timber.w(IOException("$cmdName unexpectedly exits with code $exitCode"))
                     }
