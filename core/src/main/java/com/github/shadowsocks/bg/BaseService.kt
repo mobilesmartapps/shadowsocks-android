@@ -83,6 +83,8 @@ object BaseService {
 
     class Data internal constructor(private val service: Interface) {
         var state = State.Stopped
+        /** Why the tunnel stopped by itself, for the app (see [VpnService.onRevoke]); cleared by the next start. */
+        @Volatile var stopSource: String? = null
         var processes: GuardedProcessPool? = null
         var proxy: ProxyInstance? = null
         var udpFallback: ProxyInstance? = null
@@ -121,6 +123,7 @@ object BaseService {
 
         override fun getState(): Int = (data?.state ?: State.Idle).ordinal
         override fun getProfileName(): String = data?.proxy?.profile?.formattedName ?: "Idle"
+        override fun takeStopSource(): String? = data?.let { d -> d.stopSource.also { d.stopSource = null } }
 
         override fun registerCallback(cb: IShadowsocksServiceCallback) {
             callbacks.register(cb)
@@ -324,6 +327,7 @@ object BaseService {
         fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
             val data = data
             if (data.state != State.Stopped) return Service.START_NOT_STICKY
+            data.stopSource = null
             val expanded = Core.currentProfile
             this as Context
             if (expanded == null) {

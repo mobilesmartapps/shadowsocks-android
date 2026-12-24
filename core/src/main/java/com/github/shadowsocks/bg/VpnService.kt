@@ -121,7 +121,11 @@ class VpnService : BaseVpnService(), BaseService.Interface {
         else -> super<BaseService.Interface>.onBind(intent)
     }
 
-    override fun onRevoke() = stopRunner()
+    override fun onRevoke() {
+        // Android took the VPN away: another VPN app connected, or the user turned it off in the Android settings.
+        data.stopSource = "revoked"
+        stopRunner()
+    }
 
     override fun killProcesses(scope: CoroutineScope) {
         super.killProcesses(scope)

@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import android.os.RemoteException
 import com.github.shadowsocks.Core
 import com.github.shadowsocks.acl.Acl
 import com.github.shadowsocks.aidl.IShadowsocksService
@@ -67,6 +68,8 @@ object ShadowsocksSDK {
      * new connect's callback as a disconnect.
      */
     @Volatile private var expectStopReport = false
+    /** See [takeStopSource]. */
+    @Volatile private var stopSource: String? = null
     /** True from [disconnect] until the service has reported that it stopped and the bind was let go. */
     @Volatile private var releasePending = false
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -132,6 +135,7 @@ object ShadowsocksSDK {
         check(initialized) { "ShadowsocksSDK is not initialized. Call init() first." }
 
         sdkCallback = callback
+        stopSource = null
         attachPending = false   // the bind of this connect is not an answer to attach()
         if (releasePending) {   // this connect keeps the bind that disconnect() was about to let go of
             releasePending = false
@@ -217,6 +221,14 @@ object ShadowsocksSDK {
         attachPending = false
         appContext?.let { connection.disconnect(it) }
     }
+
+    /**
+     * Why the last tunnel stopped by itself: `revoked` (Android took the VPN away) or `destroyed` (the VPN service process
+     * was gone). Null after a stop the app asked for, or when unknown. Given once; read it in
+     * [ShadowsocksCallback.onDisconnected] or [ShadowsocksCallback.onError].
+     */
+    @JvmStatic
+    fun takeStopSource(): String? = stopSource.also { stopSource = null }
 
     // ─── Per-app VPN ─────────────────────────────────────────────────────────
 
@@ -366,6 +378,8 @@ object ShadowsocksSDK {
                 BaseService.State.Connected  -> sdkCallback?.onConnected()
                 BaseService.State.Stopping   -> { /* transitioning — no callback */ }
                 BaseService.State.Stopped    -> {
+                    // The service is still alive here (it has just reported), so it can be asked why it stopped.
+                    stopSource = try { connection.service?.takeStopSource() } catch (_: RemoteException) { null }
                     if (msg != null) sdkCallback?.onError(msg)
                     sdkCallback?.onDisconnected()
                 }
@@ -399,6 +413,7 @@ object ShadowsocksSDK {
             bound = false
             lastState = null
             expectStopReport = false
+            stopSource = "destroyed"
             sdkCallback?.onDisconnected()
         }
 
@@ -407,6 +422,7 @@ object ShadowsocksSDK {
             bound = false
             lastState = null
             expectStopReport = false
+            stopSource = "destroyed"
             sdkCallback?.onError("VPN service died unexpectedly")
             sdkCallback?.onDisconnected()
         }
