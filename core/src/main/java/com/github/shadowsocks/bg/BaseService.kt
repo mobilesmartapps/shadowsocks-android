@@ -381,9 +381,6 @@ object BaseService {
                     }
                     startProcesses()
 
-                    data.proxy!!.scheduleUpdate()
-                    data.udpFallback?.scheduleUpdate()
-
                     data.changeState(State.Connected)
                 } catch (_: CancellationException) {
                     // if the job was cancelled, it is canceller's responsibility to call stopRunner
